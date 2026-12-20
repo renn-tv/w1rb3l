@@ -1573,7 +1573,14 @@ async function aacEncode(buf){if(typeof AudioEncoder==='undefined'||typeof Audio
   for(let o=0;o<n&&!fail;o+=CH){const m=Math.min(CH,n-o),d=new Float32Array(m*2);d.set(L.subarray(o,o+m),0);d.set(R.subarray(o,o+m),m);
     const ad=new AudioData({format:'f32-planar',sampleRate:sr,numberOfFrames:m,numberOfChannels:2,timestamp:Math.round(o*1e6/sr),data:d});enc.encode(ad);ad.close();if(enc.encodeQueueSize>8)await tick()}
   await enc.flush();try{enc.close()}catch(_){}if(fail)throw fail;if(!fr.length)return null;
-  return{frames:fr,asc:asc&&asc.length<100?asc:new Uint8Array([0x11,0x90]),sr,ch:2}}   // without a description from the encoder: plain AAC-LC, 48 kHz, two channels
+  // What came out is written to the log, because encoders differ: how loud the sound was, how many pieces, what the encoder said about them and how the first one begins.
+  const hex=d=>d?Array.from(d.subarray(0,12)).map(v=>v.toString(16).padStart(2,'0')).join(''):'keine';let pk=0,by=0;for(let i=0;i<n;i+=16)pk=Math.max(pk,Math.abs(L[i]));for(const x of fr)by+=x.length;
+  const info=fr.length+' Stücke, '+by+' B, Pegel '+pk.toFixed(2)+', Beschreibung '+hex(asc)+', Kopf '+hex(fr[0]);
+  // Some encoders wrap every piece in a header of its own (ADTS): the film wants the pieces bare, and the header says what the description would have said.
+  if(fr[0].length>7&&fr[0][0]===0xFF&&(fr[0][1]&0xF6)===0xF0){const h=fr[0],fi=h[2]>>2&15;asc=new Uint8Array([(h[2]>>6)+1<<3|fi>>1,(fi&1)<<7|((h[2]&1)<<2|h[3]>>6)<<3]);for(let i=0;i<fr.length;i++)fr[i]=fr[i].subarray(fr[i][1]&1?7:9)}
+  // Others hand over a whole descriptor instead of the few bytes inside it: those bytes are taken out.
+  if(asc&&asc[0]===3){try{let i=0;const d=asc,rd=()=>{const tag=d[i++];let m=0,c;do{c=d[i++];m=m<<7|c&127}while(c&128);return[tag,m]};let[a]=rd();i+=3;let[b]=rd();i+=13;const[c5,m]=rd();if(a===3&&b===4&&c5===5&&m>1)asc=d.slice(i,i+m)}catch(_){}}
+  return{frames:fr,asc:asc&&asc.length>1&&asc.length<100&&asc[0]!==3?asc:new Uint8Array([0x11,0x90]),sr,ch:2,info}}   // without a usable description from the encoder: plain AAC-LC, 48 kHz, two channels
 // Film 3: through the motifs that were marked in the grid, in the order they were marked. Each stands still for a while; between two of them every setting runs from the one to the other
 // and each picture on the way is drawn anew from those settings, so the picture turns into the next one instead of fading into it. No slider, no hand, no numbers: only the pictures.
 // In its corner stands the word mark QIZ ZIO CAM, not the random glyphs of the two teasers.
@@ -1606,7 +1613,7 @@ async function teaMake3(again){if(gifBusy||!frames.length||FAV.length<2)return;l
         x.globalAlpha=1;x.fillStyle='#000';x.fillRect(0,0,FW,FH);x.drawImage(pc,px,py);if(st&&cnt>0)st(x,px,py,cnt)};
       drawPic(0);if(blackOut(cv))throw chipLost();view='rec';showView();gifUI();const order=Array.from({length:N},(_,i)=>i);
       r=await vidEncode(cv,drawPic,order,order.map(()=>1),1,btn,N,FPS,Math.round(Math.min(8e6,Math.max(2e6,FW*FH*4))),au);
-      if(r&&r!=='abort')r.how+=(au?' · Ton '+KL.name+', '+KL.bpm+' BPM':'')+' · Grafikkarte'+(g.big?', aus den großen Bildern':'')+' · '+M.length+' Motive, '+drawn+' gerechnete Bilder'}
+      if(r&&r!=='abort')r.how+=(au?' · Ton '+KL.name+', '+KL.bpm+' BPM ('+au.info+')':'')+' · Grafikkarte'+(g.big?', aus den großen Bildern':'')+' · '+M.length+' Motive, '+drawn+' gerechnete Bilder'}
     finally{P=keepP;TONEA=1;g.close();lastC=C0}
     if(r==='abort')return;if(!r||!r.blob.size)throw new Error('kein Encoder');
     teaB[3]=r.blob;teaSnd=!!au;if(teaU[3])URL.revokeObjectURL(teaU[3]);teaU[3]=URL.createObjectURL(r.blob);teaKind=3;const v=$('resVid');POST[teaU[3]]=r.poster||'';v.poster=POST[teaU[3]];v.src=teaU[3];view='tea';showView();try{await v.play()}catch(_){}vidWatch('Teaser');
